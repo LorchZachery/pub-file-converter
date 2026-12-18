@@ -172,8 +172,9 @@ def reading_items(doc):
 def table_grid(story, table):
     cells = story.cells() or []
     rows, cols = table if table else (0, 0)
-    if not rows or not cols or rows * cols < len(cells):
-        cols = cols or 1
+    # Trust the file's size only when it matches the cells; a damaged file can claim millions of rows.
+    if not rows or not cols or rows * cols != len(cells):
+        cols = max(1, min(cols or 1, len(cells) or 1))
         rows = (len(cells) + cols - 1) // cols
     grid = [cells[r * cols:(r + 1) * cols] for r in range(rows)]
     return [row + [[]] * (cols - len(row)) for row in grid]

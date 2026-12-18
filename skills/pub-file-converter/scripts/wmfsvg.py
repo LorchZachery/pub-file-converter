@@ -7,25 +7,19 @@ bitmaps). Anything it doesn't know is skipped, so the result can miss small deta
 """
 import base64
 import struct
+import heapq
+import os
+import sys
 from html import escape
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pubfile import dib_to_bmp  # noqa: E402
 
 PLACEABLE = b"\xd7\xcd\xc6\x9a"
 
 
 def _rgb(c):
     return "#%02x%02x%02x" % (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF)
-
-
-def _dib_to_bmp(dib):
-    if len(dib) < 40:
-        return None
-    hdr = struct.unpack_from("<I", dib, 0)[0]
-    bpp = struct.unpack_from("<H", dib, 14)[0]
-    ncol = struct.unpack_from("<I", dib, 32)[0] if hdr >= 36 else 0
-    if ncol == 0 and bpp <= 8:
-        ncol = 1 << bpp
-    off = 14 + hdr + 4 * ncol
-    return b"BM" + struct.pack("<IHHI", len(dib) + 14, 0, 0, off) + dib
 
 
 def wmf_to_svg(data, max_records=200000):
@@ -53,11 +47,18 @@ def wmf_to_svg(data, max_records=200000):
     pts_seen = []
     n = 0
 
+    free = []  # freed object slots, smallest first; WMF reuses the lowest free slot
+    top = [0]
+
     def new_index():
-        i = 0
-        while i in objects:
-            i += 1
-        return i
+        while free and free[0] in objects:
+            heapq.heappop(free)
+        if free:
+            return heapq.heappop(free)
+        while top[0] in objects:
+            top[0] += 1
+        top[0] += 1
+        return top[0] - 1
 
     def style(fill=True):
         pen, br = sel["pen"], sel["brush"]
@@ -106,7 +107,9 @@ def wmf_to_svg(data, max_records=200000):
                 if i in objects and objects[i][0] in sel:
                     sel[objects[i][0]] = objects[i][1]
             elif fn == 0x01F0:  # DeleteObject
-                objects.pop(struct.unpack_from("<H", rec)[0], None)
+                gone = struct.unpack_from("<H", rec)[0]
+                if objects.pop(gone, None) is not None:
+                    heapq.heappush(free, gone)
             elif fn == 0x0106:  # SetPolyFillMode
                 state["fill_rule"] = "evenodd" if struct.unpack_from("<H", rec)[0] == 1 else "nonzero"
             elif fn == 0x0209:  # SetTextColor
@@ -185,7 +188,7 @@ def wmf_to_svg(data, max_records=200000):
                 else:
                     _rop, _sy, _sx, dh, dw, dy, dx = struct.unpack_from("<Ihhhhhh", rec)
                     dib = rec[16:]
-                bmp = _dib_to_bmp(dib) if len(dib) > 40 else None
+                bmp = dib_to_bmp(dib) if len(dib) > 40 else None
                 if bmp:
                     pts_seen.extend([(dx, dy), (dx + dw, dy + dh)])
                     out.append('<image x="%d" y="%d" width="%d" height="%d" preserveAspectRatio="none" '

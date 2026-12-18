@@ -2,7 +2,7 @@
 
 It uses the built-in Helvetica fonts, so it covers Western European text (Windows-1252). Characters outside
 that set (Chinese, Arabic, emoji...) print as "?" and are counted, so the caller can say so and suggest the
-browser route. Attachments can be embedded in the PDF as file attachments.
+browser route.
 """
 import zlib
 
@@ -36,7 +36,6 @@ class TextPDF:
         self.pages, self.ops = [], []
         self.y = self.ph - self.m
         self.unprintable = 0
-        self.files = []
 
     # -- text encoding
     def _enc(self, s):
@@ -118,25 +117,9 @@ class TextPDF:
                 self.ops.append(color + b"BT " + font + b" %d Tf %.2f %.2f Td " % (size, self.m + indent, self.y) + self._lit(self._enc(line)) + b" Tj ET")
         self.y -= gap
 
-    def rule(self, gap=6):
-        self._need(gap * 2)
-        self.y -= gap
-        self.ops.append(b"0.75 G 0.5 w %.2f %.2f m %.2f %.2f l S" % (self.m, self.y, self.pw - self.m, self.y))
-        self.y -= gap
-
     def page_break(self):
         if self.ops:
             self._new_page()
-
-    def attach(self, name, data):
-        self.files.append((name, data))
-
-    @classmethod
-    def _text_key(cls, name):
-        try:
-            return cls._lit(name.encode("ascii"))
-        except UnicodeEncodeError:
-            return b"<FEFF" + name.encode("utf-16-be").hex().upper().encode() + b">"
 
     # -- output
     def save(self, path):
@@ -160,28 +143,8 @@ class TextPDF:
             kids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Resources << /Font << /F1 %d 0 R /F2 %d 0 R >> >> /Contents %d 0 R >>"
                             % (pages_id, self.pw, self.ph, f1, f2, cid)))
         objs[pages_id - 1] = b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids) + b"] /Count %d >>" % len(kids)
-        names = b""
-        if self.files:
-            entries, used = [], set()
-            for i, (name, data) in enumerate(self.files):
-                key, n = name, 2
-                while key in used:  # two attachments with the same name
-                    stem, dot, ext = name.rpartition(".")
-                    key = f"{stem} ({n}).{ext}" if dot else f"{name} ({n})"
-                    n += 1
-                used.add(key)
-                name = key
-                comp = zlib.compress(data)
-                sid = add(b"<< /Type /EmbeddedFile /Length %d /Filter /FlateDecode /Params << /Size %d >> >>\nstream\n" % (len(comp), len(data)) + comp + b"\nendstream")
-                uf = b"<FEFF" + name.encode("utf-16-be").hex().upper().encode() + b">"
-                ascii_name = name.encode("ascii", "replace").replace(b"?", b"_")
-                fs = add(b"<< /Type /Filespec /F " + self._lit(ascii_name) + b" /UF " + uf + b" /EF << /F %d 0 R >> >>" % sid)
-                entries.append((self._text_key(name), fs))
-            entries.sort()  # name-tree keys must be in byte order
-            names = (b" /Names << /EmbeddedFiles << /Names [" + b" ".join(k + b" %d 0 R" % fs for k, fs in entries)
-                     + b"] >> >> /PageMode /UseAttachments")
-        objs[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R" % pages_id + names + b" >>"
-        info = add(b"<< /Producer (msg-file-viewer by Lorch Labs) /Title <FEFF" + self.title.encode("utf-16-be").hex().upper().encode() + b"> >>")
+        objs[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R" % pages_id + b" >>"
+        info = add(b"<< /Producer (pub-file-converter by Lorch Labs) /Title <FEFF" + self.title.encode("utf-16-be").hex().upper().encode() + b"> >>")
         out = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
         offsets = []
         for i, body in enumerate(objs, 1):

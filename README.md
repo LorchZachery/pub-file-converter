@@ -117,7 +117,7 @@ All in `skills/pub-file-converter/scripts/`, Python 3.9+ standard library only, 
 | `info.py` | Inspect files: Publisher version, pages and size, words, text boxes, tables, pictures, fonts, links, author, problems; `--text` prints all the text |
 | `convert.py` | Write PDF, Word, HTML, text, Markdown, JSON and pictures; `--to` picks formats, `--pdf-engine` picks how PDFs are made |
 
-Inputs: `.pub` files, folders and `.zip` files. The files are only read, never changed, and `convert.py` won't overwrite earlier results unless you pass `--overwrite`.
+Inputs: `.pub` files, folders and `.zip` files. The files are only read, never changed, and `convert.py` won't overwrite earlier results unless you pass `--overwrite`, which replaces only files the tool made itself.
 
 Run the tests with `python3 -m pytest -q tests` (or `python3 -m unittest discover -s tests`). They use real Publisher files from the Apache POI and LibreOffice test suites (see `tests/fixtures/README.md`) and check the text word for word against Apache POI's expected output, styles, links, page layout, scheme colors, pictures and clip art, damaged and non-Publisher files, and every output format.
 

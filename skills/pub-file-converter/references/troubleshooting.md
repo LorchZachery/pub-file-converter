@@ -42,3 +42,6 @@ Publisher 97 and some old files store text in a Windows code page. The reader pi
 | PDF: text only (...) | No browser or LibreOffice was found; reasons in brackets |
 | PDF: page layout unreadable, printed the reading view | The browser printed the reading view instead of pages |
 | N characters outside Western European text show as ? | Only in the built-in text PDF |
+| no pictures in this file | `--to images` found no pictures; status "no pictures" is not an error |
+| picture N is damaged or too big to unpack; saved as found | That picture is broken in the file; the rest converted |
+| already has a folder named X with other files in it | The output folder holds files this tool didn't make; it never deletes those, so pick another `-o` |

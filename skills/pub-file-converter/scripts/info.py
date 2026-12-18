@@ -69,9 +69,13 @@ def main(argv=None):
         if err:
             failed.append({"file": src.label, "reason": err})
             continue
-        r = summarize(doc, src.label)
-        if a.text:
-            r["text"] = pubrender.render_text(doc)
+        try:
+            r = summarize(doc, src.label)
+            if a.text:
+                r["text"] = pubrender.render_text(doc)
+        except (ValueError, KeyError, IndexError, MemoryError, RecursionError) as e:
+            failed.append({"file": src.label, "reason": "couldn't read it all (%s); the file may be damaged" % e})
+            continue
         results.append(r)
     if a.json:
         print(json.dumps({"files": results, "unreadable": failed, "notes": notes}, indent=2, ensure_ascii=False))

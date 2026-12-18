@@ -1,7 +1,10 @@
 """The reader against real Publisher files with known content."""
 import os
+import struct
 import sys
+import tempfile
 import unittest
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "skills", "pub-file-converter", "scripts"))
@@ -224,9 +227,15 @@ class Damaged(unittest.TestCase):
                 bad[rnd.randrange(512, len(bad))] = rnd.randrange(256)
             try:
                 doc = pubfile.load(bytes(bad), "x.pub")
-                pubrender.render_html(doc, "x", pubrender.picture_names(doc))
             except pubfile.PubError:
-                pass
+                continue
+            names = pubrender.picture_names(doc)
+            pubrender.render_html(doc, "x", names)
+            pubrender.render_text(doc)
+            pubrender.render_markdown(doc, "x", names)
+            pubrender.to_json(doc, names, "x.pub")
+            with tempfile.TemporaryDirectory() as tmp:
+                pubrender.write_docx(doc, names, os.path.join(tmp, "x.docx"), "x")
 
     def test_not_publisher_files_are_named(self):
         cases = {b"ssh-ed25519 AAAAC3Nza user@host\n": "key", b"%PDF-1.7\n": "PDF", b"": "empty",
@@ -239,3 +248,69 @@ class Damaged(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """Regression tests for the ponytail review findings."""
+
+    def test_table_size_from_a_damaged_file_is_not_trusted(self):
+        class St:
+            def cells(self):
+                return [["a"], ["b"], ["c"], ["d"]]
+        grid = pubrender.table_grid(St(), (5000000, 3000))
+        self.assertLessEqual(sum(len(r) for r in grid), 8)
+        self.assertEqual([c for r in grid for c in r if c], [["a"], ["b"], ["c"], ["d"]])
+        self.assertEqual(len(pubrender.table_grid(St(), (2, 2))), 2)
+
+    def test_font_names_lose_control_characters(self):
+        names = ["Arial\x00junk\x01", "Ti\x03mes"]
+        body = b""
+        for n in names:
+            raw = n.encode("utf-16-le")
+            body += struct.pack("<H", len(raw) // 2) + raw + b"\0" * 4
+        q = b"FONT" + struct.pack("<I", len(names)) + b"\0" * 12 + b"\0" * 4 * len(names) + body
+        self.assertEqual(pubfile._parse_fonts(q, 0), ["Arial", "Times"])
+
+    def test_picture_unpacking_has_a_size_limit(self):
+        old = pubfile.MAX_PICTURE
+        pubfile.MAX_PICTURE = 1000
+        try:
+            hdr = b"\0" * 32 + b"\0\xfe"  # compression 0 = deflate
+            body = b"\0" * 32 + hdr + zlib.compress(b"\0" * 5000)
+            ext, data, note = pubfile.decode_blip(0xF01B, 0x2170, body)
+            self.assertEqual((ext, note), ("wmf", "too big"))
+            self.assertLessEqual(len(data), 1000)
+            body = b"\0" * 32 + hdr + zlib.compress(b"\1" * 500)[:-8]
+            self.assertEqual(pubfile.decode_blip(0xF01B, 0x2170, body)[2], "damaged")
+        finally:
+            pubfile.MAX_PICTURE = old
+
+    def test_damaged_pictures_are_reported(self):
+        doc = load("SampleBrochure.pub")
+        self.assertFalse(any("damaged" in w for w in doc.warnings))
+        with open(os.path.join(FIX, "SampleBrochure.pub"), "rb") as fh:
+            data = fh.read()
+        orig = pubfile.decode_blip
+        try:
+            pubfile.decode_blip = lambda *a: (lambda r: r and (r[0], r[1], "damaged"))(orig(*a))
+            doc = pubfile.load(data, "x.pub")
+        finally:
+            pubfile.decode_blip = orig
+        self.assertTrue(any("damaged or too big" in w for w in doc.warnings), doc.warnings)
+
+    def test_wmf_reuses_the_lowest_free_object_slot(self):
+        def rec(fn, params=b""):
+            return struct.pack("<IH", 3 + len(params) // 2, fn) + params
+        pen = lambda c: rec(0x02FA, struct.pack("<HhhI", 0, 1, 0, c))  # CreatePenIndirect
+        recs = pen(0x0000FF) + pen(0x00FF00) + pen(0xFF0000) + rec(0x01F0, struct.pack("<H", 1)) + \
+            pen(0x00FFFF) + rec(0x012D, struct.pack("<H", 1)) + \
+            rec(0x0325, struct.pack("<Hhhhh", 2, 0, 0, 10, 10)) + rec(0, b"")  # Polyline, EOF
+        wmf = struct.pack("<HHHIHIH", 1, 9, 0x300, 0, 5, 0, 0) + recs
+        svg = wmfsvg.wmf_to_svg(wmf)
+        self.assertIn("#ffff00", svg)
+
+    def test_one_dib_helper(self):
+        self.assertIs(wmfsvg.dib_to_bmp, pubfile.dib_to_bmp)
+        core = struct.pack("<IHHHH", 12, 2, 2, 1, 8) + b"\0" * 40
+        bmp = pubfile.dib_to_bmp(core)
+        self.assertEqual(struct.unpack_from("<I", bmp, 10)[0], 14 + 12 + 3 * 256)
