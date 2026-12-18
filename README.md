@@ -94,6 +94,21 @@ This uses the open-source [`skills`](https://github.com/vercel-labs/skills) inst
 
 In cloud chat apps the PDF is text-only unless the sandbox has a browser or LibreOffice; the Word, HTML and picture outputs are complete everywhere.
 
+### Remote MCP server: ChatGPT, Claude and other apps, nothing to install
+
+The same scripts also run as a free remote MCP server. No account, no sign-in:
+
+```text
+https://pub-mcp.lorchlabs.com/mcp
+```
+
+- **ChatGPT**: open **Plugins**, choose **+**, then **Add custom MCP server**, paste the URL and pick **No authentication**.
+- **Claude**: **Customize > Connectors > Add custom connector**, paste the URL, choose **No sign-in**.
+- **Claude Code**: `claude mcp add --transport http pub-file-converter https://pub-mcp.lorchlabs.com/mcp`
+- **Codex**: `codex mcp add pub-file-converter --url https://pub-mcp.lorchlabs.com/mcp`
+
+Files are processed in memory and deleted when the tool finishes. Setup for VS Code, Cursor and other clients: [lorchlabs.com/mcp](https://lorchlabs.com/mcp).
+
 ### Manual install
 
 Copy the `skills/pub-file-converter` folder into your agent's skills folder (for example `~/.claude/skills/` for Claude Code).
