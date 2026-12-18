@@ -29,7 +29,6 @@ import argparse
 import csv
 import json
 import os
-import shutil
 import sys
 import tempfile
 
@@ -62,23 +61,66 @@ def parse_formats(value):
     return out
 
 
+MARKER = ".pub-file-converter"  # lists the files this tool wrote in a folder, so --overwrite removes only those
+
+
 def write_images(doc, names, folder):
-    """Every picture as stored, plus an .svg copy of WMF clip art. Returns how many files were written."""
+    """Every picture as stored, plus an .svg copy of WMF clip art. Returns the file names written."""
     if not doc.images:
-        return 0
+        return []
     os.makedirs(folder, exist_ok=True)
-    n = 0
+    out = []
     for img in doc.images:
         name = names[img.index]
         with open(os.path.join(folder, name), "wb") as fh:
             fh.write(img.data)
-        n += 1
+        out.append(name)
         svg = pubrender.svg_for(img)
         if svg:
-            with open(os.path.join(folder, name.rsplit(".", 1)[0] + ".svg"), "w", encoding="utf-8") as fh:
+            svg_name = name.rsplit(".", 1)[0] + ".svg"
+            with open(os.path.join(folder, svg_name), "w", encoding="utf-8") as fh:
                 fh.write(svg)
-            n += 1
-    return n
+            out.append(svg_name)
+    return out
+
+
+def _ours(folder):
+    """Files this tool wrote in folder (from its marker), or None when the folder has no marker."""
+    try:
+        with open(os.path.join(folder, MARKER), encoding="utf-8") as fh:
+            names = [ln.strip() for ln in fh if ln.strip()]
+    except OSError:
+        return None
+    base = os.path.realpath(folder)
+    keep = []
+    for n in names:
+        full = os.path.realpath(os.path.join(folder, n))
+        if full.startswith(base + os.sep) and os.path.isfile(full):
+            keep.append(n)
+    return keep
+
+
+def clear_ours(folder):
+    """Delete only the files listed in this tool's marker; anything else in the folder stays."""
+    for n in _ours(folder) or []:
+        os.remove(os.path.join(folder, n))
+    img_dir = os.path.join(folder, "images")
+    if os.path.isdir(img_dir) and not os.listdir(img_dir):
+        os.rmdir(img_dir)
+    if os.path.exists(os.path.join(folder, MARKER)):
+        os.remove(os.path.join(folder, MARKER))
+
+
+def _foreign(folder):
+    """Files in folder that this tool didn't write (empty when it's all ours)."""
+    ours = set(_ours(folder) or []) | {MARKER}
+    found = []
+    for root, _dirs, files in os.walk(folder):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root, f), folder).replace(os.sep, "/")
+            if rel not in ours:
+                found.append(rel)
+    return found
 
 
 def make_pdf(doc, data, title, names, pdf_path, engine, tools):
@@ -141,7 +183,7 @@ def convert_one(src, outdir, stem, formats, engine, tools):
     os.makedirs(folder, exist_ok=True)
     names = pubrender.picture_names(doc)
     title = os.path.splitext(os.path.basename(src.label))[0] or stem
-    written, notes = [], list(doc.warnings)
+    written, notes, files, no_pictures = [], list(doc.warnings), [], False
     row.update(version=doc.version, pages=len(doc.pages), words=doc.word_count(), pictures=len(doc.images))
 
     def path(ext):
@@ -164,7 +206,11 @@ def convert_one(src, outdir, stem, formats, engine, tools):
             elif fmt == "docx":
                 pubrender.write_docx(doc, names, path("docx"), title)
             elif fmt == "images":
-                if not write_images(doc, names, os.path.join(folder, "images")):
+                pics = write_images(doc, names, os.path.join(folder, "images"))
+                files += ["images/" + n for n in pics]
+                if not pics:
+                    no_pictures = True
+                    notes.append("no pictures in this file")
                     continue
                 written.append("images")
                 continue
@@ -176,6 +222,7 @@ def convert_one(src, outdir, stem, formats, engine, tools):
                 row["pdf_engine"] = used
                 if note:
                     notes.append("PDF: " + note)
+            files.append(stem + "." + fmt)
             written.append(fmt)
         except (OSError, ValueError, KeyError, IndexError, MemoryError, RecursionError) as e:
             notes.append("%s failed: %s" % (fmt, e))
@@ -191,6 +238,11 @@ def convert_one(src, outdir, stem, formats, engine, tools):
     row["written"] = ", ".join(written)
     row["notes"] = "; ".join(dict.fromkeys(notes))
     row["status"] = "converted" if written else "failed"
+    if not written and no_pictures and formats == ["images"]:
+        row["status"] = "no pictures"
+    if files:
+        with open(os.path.join(folder, MARKER), "a", encoding="utf-8") as fh:
+            fh.write("".join(f + "\n" for f in files))
     if written and any(n.startswith(("no PDF", "docx failed", "html failed", "pdf failed")) for n in notes):
         row["status"] = "partly converted"
     return row
@@ -224,6 +276,11 @@ def main(argv=None):
     used, stems = set(), []
     for src in sources:
         stems.append(pubkit.safe_stem(src.label, used))
+    foreign = [s for s in stems if os.path.isdir(os.path.join(outdir, s)) and _foreign(os.path.join(outdir, s))]
+    if foreign:
+        print("Error: %s already has a folder named %s with other files in it. Pick another -o folder; "
+              "this tool won't delete files it didn't make." % (a.out, ", ".join(foreign[:5])), file=sys.stderr)
+        return 1
     clash = [s for s in stems if os.path.exists(os.path.join(outdir, s)) and os.listdir(os.path.join(outdir, s))]
     if clash and not a.overwrite:
         print("Error: %s already has results for %s. Use --overwrite to replace them, or pick another -o folder."
@@ -233,10 +290,8 @@ def main(argv=None):
     os.makedirs(outdir, exist_ok=True)
     tools, rows = {}, []
     for src, stem in zip(sources, stems):
-        if a.overwrite:
-            target = os.path.join(outdir, stem)
-            if os.path.isdir(target):
-                shutil.rmtree(target)
+        if a.overwrite and os.path.isdir(os.path.join(outdir, stem)):
+            clear_ours(os.path.join(outdir, stem))
         rows.append(convert_one(src, outdir, stem, a.to, a.pdf_engine, tools))
     report = os.path.join(outdir, "conversion-report.csv")
     fields = list(rows[0].keys())

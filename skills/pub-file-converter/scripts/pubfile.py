@@ -16,6 +16,8 @@ OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 EMU_PER_INCH = 914400
 EMU_PER_PT = 12700
 MAX_ITEMS = 200000  # loop guard for damaged files
+MAX_PICTURE = 64 << 20  # largest unpacked picture; a damaged file can claim far more
+MAX_TABLE = 128  # Publisher tables have at most 128 rows and columns
 
 
 class PubError(Exception):
@@ -265,8 +267,7 @@ class Span:
 
 
 class Paragraph:
-    __slots__ = ("spans", "align", "bullet", "numbered", "space_before", "space_after", "indent_left",
-                 "indent_first")
+    __slots__ = ("spans", "align", "bullet", "numbered")
 
     def __init__(self, spans, style=None):
         self.spans = spans
@@ -274,10 +275,6 @@ class Paragraph:
         self.align = s.get("align", "left")
         self.bullet = s.get("bullet")
         self.numbered = s.get("numbered", False)
-        self.space_before = s.get("space_before", 0)
-        self.space_after = s.get("space_after", 0)
-        self.indent_left = s.get("indent_left", 0)
-        self.indent_first = s.get("indent_first", 0)
 
     @property
     def text(self):
@@ -352,10 +349,10 @@ class Shape:
 
 
 class Image:
-    __slots__ = ("index", "ext", "data", "kind", "note", "width", "height", "used", "svg_cache")
+    __slots__ = ("index", "ext", "data", "note", "width", "height", "used", "svg_cache")
 
-    def __init__(self, index, ext, data, kind, note=""):
-        self.index, self.ext, self.data, self.kind, self.note = index, ext, data, kind, note
+    def __init__(self, index, ext, data, note=""):
+        self.index, self.ext, self.data, self.note = index, ext, data, note
         self.width, self.height = image_size(ext, data)
         self.used = False
 
@@ -502,14 +499,6 @@ def _para_style(q, start):
     for b in blocks:
         if b.id == 0x04:
             st["align"] = _ALIGN.get(b.value & 0xFF, "left")
-        elif b.id == 0x12:
-            st["space_before"] = b.value
-        elif b.id == 0x13:
-            st["space_after"] = b.value
-        elif b.id == 0x0D:
-            st["indent_left"] = b.value
-        elif b.id == 0x0C:
-            st["indent_first"] = s32(q, b.data_off) if b.length == 4 else b.value
         elif b.id == 0x19 and b.type not in _VAR:
             st["default_char"] = b.value
         elif b.id == 0x57 and b.type in _VAR:
@@ -564,19 +553,14 @@ def _resolve_text_colors(doc):
                     sp.color = None if c in (None, "#000000") else c
 
 
-def _rgb(v):
-    if (v >> 24) & 0xFF:
-        return None  # scheme / palette colour; not resolved here
-    return "#%02x%02x%02x" % (v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF)
-
-
 def _parse_fonts(q, off):
     n = u32(q, off + 4)
     pos = off + 8 + 12 + 4 * n
     out = []
     for _ in range(min(n, 2048)):
         ln = u16(q, pos)
-        name = q[pos + 2:pos + 2 + ln * 2].decode("utf-16-le", "replace").rstrip("\0")
+        name = q[pos + 2:pos + 2 + ln * 2].decode("utf-16-le", "replace").split("\0", 1)[0]
+        name = "".join(ch for ch in name if ch >= " " and ch != "\ufffd").strip()
         out.append(name)
         pos += 2 + ln * 2 + 4
         if pos > len(q):
@@ -891,7 +875,7 @@ def parse_contents_2k2(c, doc):
                     rows = b.value
                 elif ctype == 0x10 and b.id == 0x67:
                     cols = b.value
-            if ctype == 0x10 and rows and cols:
+            if ctype == 0x10 and rows and cols and rows <= MAX_TABLE and cols <= MAX_TABLE:
                 sh.table = (rows, cols)
             if sh.text_id is not None and sh.kind == "shape":
                 sh.kind = "text"
@@ -952,16 +936,15 @@ def decode_blip(rtype, inst_word, body):
         data = body[off:]
         compressed = len(hdr) == 34 and hdr[32] == 0
         if compressed:
+            d = zlib.decompressobj()
             try:
-                data = zlib.decompress(data)
+                data = d.decompress(data, MAX_PICTURE)
             except zlib.error:
-                try:
-                    data = zlib.decompressobj().decompress(data)
-                except zlib.error:
-                    return ext, data, "damaged picture"
-        if ext == "wmf" and data[:4] != b"\xd7\xcd\xc6\x9a":
-            # add a placeable header so other programs know the size
-            pass
+                return ext, data, "damaged"
+            if d.unconsumed_tail:
+                return ext, b"", "too big"
+            if not d.eof:
+                return ext, data, "damaged"
         if ext == "pict":
             data = b"\0" * 512 + data
         return ext, data, ""
@@ -984,14 +967,17 @@ def decode_blip(rtype, inst_word, body):
 
 
 def dib_to_bmp(dib):
+    """Add a BMP file header to a DIB. Returns the bytes unchanged when too short to be one."""
     if len(dib) < 40:
         return dib
-    bpp = u16(dib, 14)
-    ncol = u32(dib, 32)
     hdr = u32(dib, 0)
+    if hdr < 12 or hdr > len(dib):
+        return dib
+    bpp = u16(dib, 10) if hdr == 12 else u16(dib, 14)  # 12-byte OS/2 header keeps bpp at 10
+    ncol = u32(dib, 32) if hdr >= 36 else 0
     if ncol == 0 and bpp <= 8:
         ncol = 1 << bpp
-    off = 14 + hdr + 4 * ncol
+    off = 14 + hdr + (3 if hdr == 12 else 4) * ncol
     return b"BM" + struct.pack("<IHHI", len(dib) + 14, 0, 0, off) + dib
 
 
@@ -1012,7 +998,7 @@ def parse_escher(esc, delay, doc):
             got = decode_blip(rt, vi, delay[body:body + ln])
             if got:
                 ext, data, note = got
-                img = Image(len(doc.images) + 1, ext, data, "picture", note)
+                img = Image(len(doc.images) + 1, ext, data, note)
                 doc.images.append(img)
                 delay_imgs[pos] = img.index
         pos = body + ln
@@ -1049,7 +1035,7 @@ def parse_escher(esc, delay, doc):
                     if rr and rr[1] in BLIP_TYPES:
                         got = decode_blip(rr[1], rr[0], esc[rr[2]:rr[2] + rr[3]])
                         if got:
-                            img = Image(len(doc.images) + 1, got[0], got[1], "picture", got[2])
+                            img = Image(len(doc.images) + 1, got[0], got[1], got[2])
                             doc.images.append(img)
                             inner = img.index
                 bse_list.append(inner if inner else delay_imgs.get(foDelay) if size else None)
@@ -1341,7 +1327,7 @@ def parse_contents_2k(c, doc, is97=False):
     for cid, parent, off in img_data:
         size = u32(c, off + 4)
         data = c[off + 8:off + 8 + size]
-        img = Image(len(doc.images) + 1, "wmf", data, "picture")
+        img = Image(len(doc.images) + 1, "wmf", data)
         doc.images.append(img)
         img_index_by_parent.setdefault(parent, img.index)
     shift = (25 * EMU_PER_INCH) if is97 else 0
@@ -1577,6 +1563,11 @@ def load(data, name=""):
     _resolve_text_colors(doc)
     _tidy_pages(doc)
     _drop_fill_pictures(doc)
+    bad = [i.index for i in doc.images if i.note]
+    if bad:
+        doc.warnings.append("picture%s %s %s damaged or too big to unpack; saved as found"
+                            % ("s" if len(bad) > 1 else "", ", ".join(map(str, bad[:10])),
+                               "are" if len(bad) > 1 else "is"))
     # pictures that no page uses
     used = {s.image for p in doc.pages for s in p.shapes if s.image}
     used |= {s.image for m_ in doc.masters.values() for s in m_.shapes if s.image}
@@ -1638,7 +1629,7 @@ def _tidy_pages(doc):
     keep = [p for p in doc.pages if any(real(sh) for sh in p.shapes)]
     if keep:
         first, last = doc.pages.index(keep[0]), doc.pages.index(keep[-1])
-        doc.pages = [p for i, p in enumerate(doc.pages) if first <= i <= last and (p in keep or True)]
+        doc.pages = [p for i, p in enumerate(doc.pages) if first <= i <= last]
     else:
         doc.pages = []
     for n, p in enumerate(doc.pages, 1):
@@ -1652,29 +1643,6 @@ def reading_order(shapes):
     a position go last, in file order."""
     items = [s for s in shapes if s.x is not None and (s.text_id is not None or s.image)]
     rest = [s for s in shapes if s.x is None and (s.text_id is not None or s.image)]
-
-    def cut(group, horizontal, depth=0):
-        if len(group) <= 1 or depth > 40:
-            return list(group)
-        lo = (lambda s: s.y) if horizontal else (lambda s: s.x)
-        hi = (lambda s: s.y + max(s.h or 0, 0)) if horizontal else (lambda s: s.x + max(s.w or 0, 0))
-        g = sorted(group, key=lo)
-        parts, cur, reach = [], [g[0]], hi(g[0])
-        for s in g[1:]:
-            if lo(s) >= reach - 0.03:
-                parts.append(cur)
-                cur, reach = [s], hi(s)
-            else:
-                cur.append(s)
-                reach = max(reach, hi(s))
-        parts.append(cur)
-        if len(parts) == 1:
-            if depth and parts[0] is not None:
-                other = cut_once(group, not horizontal)
-                if len(other) > 1:
-                    return [x for part in other for x in cut(part, horizontal, depth + 1)]
-            return sorted(group, key=lambda s: (round(s.y, 1), s.x))
-        return [x for part in parts for x in cut(part, not horizontal, depth + 1)]
 
     def cut_once(group, horizontal):
         lo = (lambda s: s.y) if horizontal else (lambda s: s.x)
@@ -1690,6 +1658,18 @@ def reading_order(shapes):
                 reach = max(reach, hi(s))
         parts.append(cur)
         return parts
+
+    def cut(group, horizontal, depth=0):
+        if len(group) <= 1 or depth > 40:
+            return list(group)
+        parts = cut_once(group, horizontal)
+        if len(parts) == 1:
+            if depth:
+                other = cut_once(group, not horizontal)
+                if len(other) > 1:
+                    return [x for part in other for x in cut(part, horizontal, depth + 1)]
+            return sorted(group, key=lambda s: (round(s.y, 1), s.x))
+        return [x for part in parts for x in cut(part, not horizontal, depth + 1)]
 
     first = cut_once(items, True) if items else []
     if len(first) > 1:

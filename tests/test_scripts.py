@@ -148,7 +148,43 @@ class Convert(unittest.TestCase):
             code, _, err = run("convert.py", fx("Sample.pub"), "-o", tmp, "--to", "txt")
             self.assertEqual(code, 1)
             self.assertIn("--overwrite", err)
+            mine = os.path.join(tmp, "Sample", "my notes.txt")
+            with open(mine, "w") as fh:
+                fh.write("keep me")
+            code, _, err = run("convert.py", fx("Sample.pub"), "-o", tmp, "--to", "txt", "--overwrite")
+            self.assertEqual(code, 1)
+            self.assertIn("won't delete", err)
+            self.assertTrue(os.path.exists(mine))
+            os.remove(mine)
             self.assertEqual(run("convert.py", fx("Sample.pub"), "-o", tmp, "--to", "txt", "--overwrite")[0], 0)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "Sample", "Sample.txt")))
+
+    def test_overwrite_never_touches_a_folder_it_did_not_make(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "Sample"))
+            mine = os.path.join(tmp, "Sample", "taxes.xlsx")
+            with open(mine, "w") as fh:
+                fh.write("keep me")
+            code, _, err = run("convert.py", fx("Sample.pub"), "-o", tmp, "--overwrite")
+            self.assertEqual(code, 1)
+            self.assertTrue(os.path.exists(mine))
+
+    def test_images_only_on_a_file_without_pictures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err = run("convert.py", fx("Sample.pub"), "-o", tmp, "--to", "images", "--json")
+            self.assertEqual(code, 0, err)
+            row = json.loads(out)["files"][0]
+            self.assertEqual(row["status"], "no pictures")
+            self.assertIn("no pictures in this file", row["notes"])
+
+    def test_builtin_pdf_names_this_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run("convert.py", fx("Sample.pub"), "-o", tmp, "--to", "pdf",
+                                 "--pdf-engine", "builtin")[0], 0)
+            with open(os.path.join(tmp, "Sample", "Sample.pdf"), "rb") as fh:
+                pdf = fh.read()
+            self.assertIn(b"pub-file-converter", pdf)
+            self.assertNotIn(b"msg-file-viewer", pdf)
 
     def test_bad_format_is_a_usage_error(self):
         code, _, err = run("convert.py", fx("Sample.pub"), "-o", "x", "--to", "pptx")
