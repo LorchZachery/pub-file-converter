@@ -1,0 +1,27 @@
+{
+  "name": "pub-file-converter",
+  "version": "1.0.0",
+  "description": "Publisher .pub file converter: open Microsoft Publisher files without Publisher and convert PUB to PDF, Word (DOCX), HTML, text and pictures. Tested Python scripts, no upload, works on Mac, Windows and Linux.",
+  "author": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "homepage": "https://lorchlabs.com/skills/pub-file-converter",
+  "repository": "https://github.com/LorchZachery/pub-file-converter",
+  "license": "MIT",
+  "keywords": [
+    "pub file converter",
+    "open pub file without publisher",
+    "pub to pdf",
+    "convert pub to pdf",
+    "pub to word",
+    "publisher to word",
+    "pub to docx",
+    "publisher file viewer",
+    "open publisher file on mac",
+    "microsoft publisher alternative",
+    "publisher end of support",
+    "extract images from publisher file",
+    "pub to html"
+  ]
+}

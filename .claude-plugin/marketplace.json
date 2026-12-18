@@ -1,0 +1,18 @@
+{
+  "name": "pub-file-converter",
+  "owner": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "metadata": {
+    "description": "Publisher .pub converter skill: open Microsoft Publisher files without Publisher and convert PUB to PDF, Word, HTML, text and pictures."
+  },
+  "plugins": [
+    {
+      "name": "pub-file-converter",
+      "source": "./",
+      "version": "1.0.0",
+      "description": "Open and convert Microsoft Publisher .pub files with tested scripts: PUB to PDF, PUB to Word (DOCX), a browser page view, all text and every picture, no Publisher needed."
+    }
+  ]
+}
