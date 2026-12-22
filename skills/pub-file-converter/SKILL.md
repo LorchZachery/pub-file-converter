@@ -5,7 +5,7 @@ license: MIT
 compatibility: Python 3.9+ standard library. Works offline; no Publisher, no account, no upload. PDFs look best with Chrome, Edge, Chromium or Brave installed (or LibreOffice); otherwise a built-in writer makes a text-only PDF.
 metadata:
   author: Lorch Labs LLC
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # PUB File Converter
@@ -22,7 +22,9 @@ Open and convert Microsoft Publisher `.pub` files with deterministic scripts. A 
 
 ## Running the scripts
 
-Scripts are in `scripts/` next to this file and need only Python 3.9+. Paths are relative to this skill's folder, for example `python3 scripts/info.py ~/Downloads/flyer.pub`. Both scripts have `--help`, print a markdown report by default and JSON with `--json`. Exit code 0 means every file worked, 3 means some did and some didn't, 1 means none did or the input was wrong (the message says why), 2 is a mistyped option.
+Scripts are in `scripts/` next to this file and need only Python 3.9+. Paths are relative to this skill's folder, for example `python3 scripts/info.py ~/Downloads/flyer.pub`. Both scripts have `--help`, print a markdown report by default and JSON with `--json`. Exit code 0 means every file worked, 3 means some did and some didn't, 1 means none did or the input was wrong (the message says why), 2 is a mistyped option. On Windows, use `py` (or `python`) if `python3` isn't found.
+
+**The user didn't say where the file is?** Don't ask for a path. Run `info.py` with no file (or `find_files.py`, with a folder to look in another place): it lists the likely files in Downloads, Desktop and Documents, newest first, with the next command. Name the one you are about to use, so the user can say if it's the wrong one. It reads only file names and the names inside zips.
 
 Inputs: `.pub` files, folders (subfolders included; `--no-recursive` for the top level only) and `.zip` files of .pub files, mixed freely.
 
