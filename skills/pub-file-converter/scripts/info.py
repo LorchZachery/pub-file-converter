@@ -50,11 +50,14 @@ def summarize(doc, label):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("inputs", nargs="+", help=".pub files, folders or .zip files")
+    ap.add_argument("inputs", nargs="*", help=".pub files, folders or .zip files")
     ap.add_argument("--text", action="store_true", help="also print every file's text in reading order")
     ap.add_argument("--json", action="store_true", help="print JSON instead of markdown")
     ap.add_argument("--no-recursive", action="store_true", help="only look at the top level of folders")
     a = ap.parse_args(argv)
+    if not a.inputs:
+        import find_files
+        return find_files.main(["--json"] if a.json else [])
     try:
         sources, notes = pubkit.collect(a.inputs, recursive=not a.no_recursive)
     except pubkit.InputError as e:
@@ -136,4 +139,7 @@ def render_md(results, failed, notes):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
